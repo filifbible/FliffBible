@@ -14,7 +14,9 @@ import { CouponEntity } from '@/entities/coupon.entity';
  * POST /api/subscription
  * Suporta dois fluxos:
  *  1. Novo usuário  → { userName, userEmail, userPassword, planId }
- *  2. Usuário existente → { user_id, payer_email, plan_id, card_token_id }
+ *  2. Usuário existente → { user_id, payer_email, plan_id, card_token_id? }
+ *     - Se card_token_id estiver presente, tenta criar via API direta
+ *     - Se falhar ou não existir, retorna checkout_url para redirect
  */
 export async function POST(req: NextRequest) {
   // ── Rate limiting ─────────────────────────────────────────────────────────
@@ -32,7 +34,7 @@ export async function POST(req: NextRequest) {
 
   // ── Detecta fluxo ─────────────────────────────────────────────────────────
   const isNewUser      = 'userName' in bodyObj && 'userPassword' in bodyObj;
-  const isExistingUser = 'user_id' in bodyObj && 'card_token_id' in bodyObj;
+  const isExistingUser = 'user_id' in bodyObj;
 
   // ══════════════════════════════════════════════════════════════════════════
   // FLUXO 1 — Novo usuário (LandingPage)
@@ -98,13 +100,13 @@ export async function POST(req: NextRequest) {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // FLUXO 2 — Usuário existente (SubscriptionCheckout)
+  // FLUXO 2 — Usuário existente (SubscriptionCheckout / CardPaymentModal)
   // ══════════════════════════════════════════════════════════════════════════
   if (isExistingUser) {
     const { data, error } = validate(CreateSubscriptionExistingUserSchema, body);
     if (error) return error;
 
-    const { user_id, payer_email, plan_id, card_token_id, payment_method_id, couponCode } = data;
+    const { user_id, payer_email, plan_id, card_token_id, payment_method_id, couponCode, terms_accepted_version, privacy_accepted_version } = data;
 
     // Regra de negócio: não permite assinatura duplicada
     const { data: existing2 } = await supabaseAdmin
@@ -170,101 +172,200 @@ export async function POST(req: NextRequest) {
       validCouponId = couponEntity.id;
     }
 
-    let response;
-    // Trial = 2 dias — start_date do MP controla quando começa a cobrar
+    // Trial = 2 dias
     const trialEndDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
     let trialEnd = trialEndDate.toISOString();
     let couponPendingFullPrice: number | null = null;
 
-    if (validCouponId && discountPercent > 0) {
-      // ── FLUXO COM CUPOM + TRIAL ───────────────────────────────────────────
-      // 1. Calcula valor com desconto (via entidade — mantém regra no domínio)
-      const couponForCalc = new CouponEntity('', '', discountPercent, 0, 0, true);
-      const discountedAmount = couponForCalc.applyDiscount(planPrice);
+    const mpAccessToken = process.env.MP_ACCESS_TOKEN!;
+    const backUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
 
-      // 2. Cria assinatura com:
-      //    - start_date = daqui 2 dias (trial nativo do MP — sem cobrança até lá)
-      //    - transaction_amount = valor descontado (cobrado na 1ª parcela)
-      // O webhook vai detectar o 1º pagamento e atualizar para o preço cheio
-      response = await preApproval.create({
-        body: {
-          reason:             'Filif Bible+ Subscription',
-          external_reference: user_id,
-          payer_email,
-          card_token_id,
-          back_url:           process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
-          status:             'authorized',
-          auto_recurring: {
-            frequency:          1,
-            frequency_type:     planKey === 'anual' ? 'years' : 'months',
-            transaction_amount: discountedAmount,
-            currency_id:        'BRL',
-            start_date:         trialEnd, // Trial real — MP não cobra até esta data
-          },
-        },
-      });
-
-      // 3. Salva o preço cheio para o webhook atualizar após o 1º pagamento
-      couponPendingFullPrice = planPrice;
-
-      // 4. Incrementa uso do cupom e registra na tabela coupon_uses
-      const { data: cData } = await supabaseAdmin
-        .from('coupons').select('times_used').eq('id', validCouponId).single();
-      if (cData) {
-        await supabaseAdmin.from('coupons')
-          .update({ times_used: cData.times_used + 1 }).eq('id', validCouponId);
-          
-        await supabaseAdmin.from('coupon_uses').insert({
-          coupon_id: validCouponId,
-          user_id: user_id
-        });
-      }
-
-    } else {
-      // ── FLUXO NORMAL (sem cupom) ──────────────────────────────────────────
-      // Trial também de 2 dias mas via preapproval_plan_id (configurado no plano MP)
-      response = await preApproval.create({
-        body: {
-          preapproval_plan_id: plan_id,
+    // ── TENTATIVA 1: Criar assinatura com card_token_id (API direta) ──────
+    if (card_token_id) {
+      try {
+        const subscriptionBody: Record<string, any> = {
           reason:              'Filif Bible+ Subscription',
           external_reference:  user_id,
           payer_email,
           card_token_id,
-          back_url:            process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+          back_url:            backUrl,
           status:              'authorized',
-        },
-      });
+        };
+
+        if (validCouponId && discountPercent > 0) {
+          const couponForCalc = new CouponEntity('', '', discountPercent, 0, 0, true);
+          const discountedAmount = couponForCalc.applyDiscount(planPrice);
+          subscriptionBody.auto_recurring = {
+            frequency:          1,
+            frequency_type:     planKey === 'anual' ? 'years' : 'months',
+            transaction_amount: discountedAmount,
+            currency_id:        'BRL',
+            start_date:         trialEnd,
+          };
+          couponPendingFullPrice = planPrice;
+        } else {
+          subscriptionBody.preapproval_plan_id = plan_id;
+        }
+
+        console.log('📤 Tentando criar assinatura com card_token_id...');
+        const res = await fetch('https://api.mercadopago.com/preapproval', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${mpAccessToken}`,
+          },
+          body: JSON.stringify(subscriptionBody),
+        });
+        const response = await res.json();
+
+        if (res.ok && response.id) {
+          console.log('✅ Assinatura criada com card_token_id:', response.id);
+
+          // Incrementa cupom se aplicável
+          if (validCouponId) {
+            const { data: cData } = await supabaseAdmin
+              .from('coupons').select('times_used').eq('id', validCouponId).single();
+            if (cData) {
+              await supabaseAdmin.from('coupons')
+                .update({ times_used: cData.times_used + 1 }).eq('id', validCouponId);
+              await supabaseAdmin.from('coupon_uses').insert({
+                coupon_id: validCouponId,
+                user_id: user_id
+              });
+            }
+          }
+
+          // Prepara os dados de aceite
+          const consentData = {
+            ...(terms_accepted_version ? { terms_accepted_version, terms_accepted_at: new Date().toISOString() } : {}),
+            ...(privacy_accepted_version ? { privacy_accepted_version, privacy_accepted_at: new Date().toISOString() } : {})
+          };
+
+          // Atualiza Supabase
+          const { error: upErr } = await supabaseAdmin
+            .from('accounts')
+            .update({
+              is_premium:                  true,
+              subscription_id:             response.id,
+              trial_end_date:              trialEnd,
+              subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
+              coupon_pending_full_price:   couponPendingFullPrice,
+              ...consentData
+            })
+            .eq('id', user_id);
+
+          if (upErr) {
+            await supabaseAdmin.from('accounts').insert({
+              id:                          user_id,
+              email:                       payer_email,
+              is_premium:                  true,
+              subscription_id:             response.id,
+              trial_end_date:              trialEnd,
+              subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
+              coupon_pending_full_price:   couponPendingFullPrice,
+              ...consentData
+            });
+          }
+
+          return NextResponse.json({
+            success:      true,
+            subscription: { id: response.id, status: response.status },
+          });
+        }
+
+        // Se o card_token_id falhou no MP, nós NÃO vamos para o fallback de redirect,
+        // vamos retornar o erro exato para o frontend mostrar no próprio checkout transparente.
+        console.error('❌ Falha ao processar assinatura com card_token_id:', response);
+        return NextResponse.json(
+          { error: 'Falha no processamento do pagamento', details: response.message || JSON.stringify(response) },
+          { status: 400 }
+        );
+      } catch (err: any) {
+        console.error('❌ Exceção ao processar assinatura com card_token_id:', err);
+        return NextResponse.json(
+          { error: 'Erro de conexão com Mercado Pago', details: err.message },
+          { status: 500 }
+        );
+      }
     }
 
-    // Atualiza Supabase
-    const { error: upErr } = await supabaseAdmin
-      .from('accounts')
-      .update({
-        is_premium:                  true,
-        subscription_id:             response.id,
-        trial_end_date:              trialEnd,
-        subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
-        coupon_pending_full_price:   couponPendingFullPrice,
-      })
-      .eq('id', user_id);
+    // ── FALLBACK: Redireciona para checkout do Mercado Pago ─────────────────
+    // Retorna o init_point do plano para o usuário pagar na página do MP.
+    // O webhook confirmará a assinatura.
+    console.log('🔄 Usando fluxo de checkout redirect (sem card_token_id)');
 
-    if (upErr) {
-      // Se não existe registro, insere
-      await supabaseAdmin.from('accounts').insert({
-        id:                          user_id,
-        email:                       payer_email,
-        is_premium:                  true,
-        subscription_id:             response.id,
-        trial_end_date:              trialEnd,
-        subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
-        coupon_pending_full_price:   couponPendingFullPrice,
+    try {
+      const planDetailsRes = await fetch(
+        `https://api.mercadopago.com/preapproval_plan/${plan_id}`,
+        { headers: { Authorization: `Bearer ${mpAccessToken}` } }
+      );
+      const planDetails = await planDetailsRes.json();
+
+      if (!planDetailsRes.ok || !planDetails.init_point) {
+        console.error('❌ Falha ao buscar init_point do plano:', planDetails);
+        return NextResponse.json(
+          { error: 'Falha ao gerar link de pagamento', details: planDetails.message || JSON.stringify(planDetails) },
+          { status: 400 }
+        );
+      }
+
+      const checkoutUrl = `${planDetails.init_point}&payer_email=${encodeURIComponent(payer_email)}&external_reference=${user_id}`;
+      console.log('✅ Checkout URL gerado:', checkoutUrl);
+
+      // Prepara os dados de aceite
+      const consentDataFallback = {
+        ...(terms_accepted_version ? { terms_accepted_version, terms_accepted_at: new Date().toISOString() } : {}),
+        ...(privacy_accepted_version ? { privacy_accepted_version, privacy_accepted_at: new Date().toISOString() } : {})
+      };
+
+      // Salva subscription status pendente no Supabase
+      const { error: upErr } = await supabaseAdmin
+        .from('accounts')
+        .update({
+          subscription_status: 'pending',
+          trial_end_date:      trialEnd,
+          ...consentDataFallback
+        })
+        .eq('id', user_id);
+
+      if (upErr) {
+        await supabaseAdmin.from('accounts').insert({
+          id:                          user_id,
+          email:                       payer_email,
+          is_premium:                  false,
+          subscription_status:         'pending',
+          trial_end_date:              trialEnd,
+          ...consentDataFallback
+        });
+      }
+
+      // Incrementa cupom se aplicável
+      if (validCouponId) {
+        const { data: cData } = await supabaseAdmin
+          .from('coupons').select('times_used').eq('id', validCouponId).single();
+        if (cData) {
+          await supabaseAdmin.from('coupons')
+            .update({ times_used: cData.times_used + 1 }).eq('id', validCouponId);
+          await supabaseAdmin.from('coupon_uses').insert({
+            coupon_id: validCouponId,
+            user_id: user_id
+          });
+        }
+      }
+
+      return NextResponse.json({
+        success:      true,
+        checkout_url: checkoutUrl,
+        subscription: { id: 'pending_checkout', status: 'pending' },
       });
-    }
 
-    return NextResponse.json({
-      success:      true,
-      subscription: { id: response.id, status: response.status },
-    });
+    } catch (fallbackErr: any) {
+      console.error('❌ Erro no fallback de checkout redirect:', fallbackErr);
+      return NextResponse.json(
+        { error: 'Falha no processamento do pagamento', details: fallbackErr.message },
+        { status: 500 }
+      );
+    }
   }
 
   return NextResponse.json({ error: 'Invalid request format' }, { status: 400 });

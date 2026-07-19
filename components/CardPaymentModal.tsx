@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AuthService } from '../services/authService';
+import Link from 'next/link';
+
+export const CURRENT_TERMS_VERSION = 'v1.0-20260518';
+export const CURRENT_PRIVACY_VERSION = 'v1.0-20260518';
 
 interface CardPaymentModalProps {
     planId: 'familia' | 'anual';
@@ -25,7 +29,6 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
     onError
 }) => {
     const [mp, setMp] = useState<any>(null);
-    const [brickReady, setBrickReady] = useState(false);
     const [loading, setLoading] = useState(false);
     const [userEmail, setUserEmail] = useState('');
     const [userName, setUserName] = useState('');
@@ -35,10 +38,22 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
     const [couponCode, setCouponCode] = useState('');
     const [subscriptionData, setSubscriptionData] = useState<any>(null);
     const [accountError, setAccountError] = useState('');
+    const [cardError, setCardError] = useState('');
     const [createdUserId, setCreatedUserId] = useState<string | null>(null);
-    const [planMPId, setPlanMPId] = useState<string | null>(null); // ID dinâmico do plano
+    const [planMPId, setPlanMPId] = useState<string | null>(null);
     const createdUserIdRef = useRef<string | null>(null);
-    const brickControllerRef = useRef<any>(null);
+
+    // Card form fields
+    const [cardNumber, setCardNumber] = useState('');
+    const [cardExpMonth, setCardExpMonth] = useState('');
+    const [cardExpYear, setCardExpYear] = useState('');
+    const [cardCvv, setCardCvv] = useState('');
+    const [cardholderName, setCardholderName] = useState('');
+    const [docType, setDocType] = useState('CPF');
+    const [docNumber, setDocNumber] = useState('');
+    const [cardBrand, setCardBrand] = useState<string>('');
+    const [termsAccepted, setTermsAccepted] = useState(false);
+    const [privacyAccepted, setPrivacyAccepted] = useState(false);
 
     const PUBLIC_KEY = process.env.NEXT_PUBLIC_MP_PUBLIC_KEY;
     const API_URL = process.env.NEXT_PUBLIC_APP_URL || '';
@@ -46,17 +61,33 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
     useEffect(() => {
         loadMercadoPagoSDK();
         loadPlanId();
-        return () => {
-            if (brickControllerRef.current) {
-                brickControllerRef.current.unmount();
-            }
-        };
     }, []);
+
+    // Detecta bandeira do cartão de forma reativa enquanto o usuário digita
+    useEffect(() => {
+        const bin = cardNumber.replace(/\s/g, '').substring(0, 6);
+        if (bin.length < 6 || !mp) {
+            setCardBrand('');
+            return;
+        }
+        
+        // Usa a função nativa do SDK para adivinhar a bandeira, muito mais seguro que a API crua
+        mp.getPaymentMethods({ bin })
+            .then((data: any) => {
+                if (data.results && data.results.length > 0 && data.results[0].id) {
+                    setCardBrand(data.results[0].id);
+                    console.log('💳 Bandeira adivinhada pelo SDK:', data.results[0].id);
+                }
+            })
+            .catch((err: any) => {
+                console.warn('⚠️ Falha ao adivinhar bandeira pelo SDK:', err);
+            });
+    }, [cardNumber, mp]);
 
     // Busca o ID real do plano no backend (evita IDs hardcoded desatualizados)
     const loadPlanId = async () => {
         try {
-            const res = await fetch(`${API_URL}/api/plans`);
+            const res = await fetch(`/api/plans`);
             const data = await res.json();
             if (data.success && data.plans?.[planId]?.id) {
                 setPlanMPId(data.plans[planId].id);
@@ -85,73 +116,70 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
 
     const initializeMercadoPago = () => {
         if (typeof window.MercadoPago !== 'undefined' && PUBLIC_KEY) {
+            console.log('🔑 Inicializando MP com Public Key:', PUBLIC_KEY);
             const mpInstance = new window.MercadoPago(PUBLIC_KEY);
             setMp(mpInstance);
             console.log('✅ Mercado Pago SDK carregado');
         }
     };
 
-    const renderCardPaymentBrick = async () => {
-        if (!mp || !userEmail) return;
-
-        try {
-            // Destruir brick anterior se existir
-            if (brickControllerRef.current) {
-                await brickControllerRef.current.unmount();
-            }
-
-            const bricksBuilder = mp.bricks();
-
-            const settings = {
-                initialization: {
-                    amount: planPrice,
-                },
-                customization: {
-                    visual: {
-                        style: {
-                            theme: 'default'
-                        }
-                    },
-                    paymentMethods: {
-                        maxInstallments: 1
-                    }
-                },
-                callbacks: {
-                    onReady: () => {
-                        setBrickReady(true);
-                        console.log('✅ Card Payment Brick pronto');
-                    },
-                    onSubmit: async (cardFormData: any) => {
-                        return handleCardSubmit(cardFormData);
-                    },
-                    onError: (error: any) => {
-                        console.error('❌ Erro no brick:', error);
-                        onError('Erro ao processar formulário de cartão');
-                    }
-                }
-            };
-
-            brickControllerRef.current = await bricksBuilder.create(
-                'cardPayment',
-                'cardPaymentBrick_container',
-                settings
-            );
-
-        } catch (error) {
-            console.error('❌ Erro ao criar Card Payment Brick:', error);
-            onError('Erro ao carregar formulário de pagamento');
+    const handleCardSubmit = async () => {
+        if (!mp) {
+            setCardError('SDK do Mercado Pago não carregado. Recarregue a página.');
+            return;
         }
-    };
 
-    const handleCardSubmit = async (cardFormData: any) => {
+        if (!cardNumber || !cardExpMonth || !cardExpYear || !cardCvv || !cardholderName || !docNumber) {
+            setCardError('Por favor, preencha todos os campos do cartão.');
+            return;
+        }
+
+        if (!planMPId) {
+            setCardError('ID do plano ainda não carregado. Aguarde e tente novamente.');
+            return;
+        }
+
+        if (!termsAccepted || !privacyAccepted) {
+            setCardError('Você precisa aceitar os Termos de Uso e a Política de Privacidade.');
+            return;
+        }
+
         setLoading(true);
+        setCardError('');
 
         try {
-            console.log('💳 Token do cartão gerado:', cardFormData.token);
-            
-            if (!planMPId) {
-                throw new Error('ID do plano ainda não carregado. Aguarde e tente novamente.');
+            // Detecta a bandeira do cartão pelo BIN (primeiros 6 dígitos)
+            const bin = cardNumber.replace(/\s/g, '').substring(0, 6);
+            let detectedBrand = cardBrand;
+            if (bin.length === 6) {
+                try {
+                    const pmData = await mp.getPaymentMethods({ bin });
+                    if (pmData.results && pmData.results.length > 0 && pmData.results[0].id) {
+                        detectedBrand = pmData.results[0].id;
+                        setCardBrand(detectedBrand);
+                        console.log('💳 Bandeira adivinhada pelo SDK (fallback):', detectedBrand);
+                    }
+                } catch (binErr) {
+                    console.warn('⚠️ Não foi possível detectar bandeira pelo BIN:', binErr);
+                }
             }
+
+            // Gera token via createCardToken (compatível com assinaturas)
+            const tokenResult = await mp.createCardToken({
+                cardNumber: cardNumber.replace(/\s/g, ''),
+                cardholderName: cardholderName,
+                cardExpirationMonth: cardExpMonth,
+                cardExpirationYear: cardExpYear,
+                securityCode: cardCvv,
+                identificationType: docType,
+                identificationNumber: docNumber.replace(/[.\-]/g, ''),
+            });
+
+            if (!tokenResult?.id) {
+                throw new Error('Não foi possível gerar o token do cartão.');
+            }
+
+            console.log('💳 Token gerado:', tokenResult.id, '| Bandeira:', detectedBrand);
 
             const resolvedUserId = createdUserIdRef.current || createdUserId || '';
             console.log('👤 userId usado no payload:', resolvedUserId);
@@ -164,14 +192,16 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
                 user_id: resolvedUserId,
                 payer_email: userEmail,
                 plan_id: planMPId,
-                card_token_id: cardFormData.token,
-                payment_method_id: cardFormData.payment_method_id,
-                couponCode: couponCode
+                card_token_id: tokenResult.id,
+                payment_method_id: detectedBrand || 'master',
+                couponCode: couponCode,
+                terms_accepted_version: termsAccepted ? CURRENT_TERMS_VERSION : undefined,
+                privacy_accepted_version: privacyAccepted ? CURRENT_PRIVACY_VERSION : undefined
             };
 
             console.log('📤 Enviando para backend:', payload);
 
-            const response = await fetch(`${API_URL}/api/subscription`, {
+            const response = await fetch(`/api/subscription`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -182,16 +212,24 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
             const result = await response.json();
 
             if (response.ok && result.success) {
+                // Se backend retornou checkout_url, redireciona para o MP
+                if (result.checkout_url) {
+                    console.log('🔄 Redirecionando para checkout MP:', result.checkout_url);
+                    window.location.href = result.checkout_url;
+                    return;
+                }
                 console.log('✅ Assinatura criada:', result.subscription);
                 setSubscriptionData(result);
-                setShowSuccess(true); // Mostrar modal de sucesso
+                setShowSuccess(true);
             } else {
                 throw new Error(result.error || result.details || 'Erro ao criar assinatura');
             }
 
         } catch (error: any) {
             console.error('❌ Erro ao processar assinatura:', error);
-            onError(error.message || 'Erro ao processar pagamento');
+            const msg = error.message || 'Erro ao processar pagamento';
+            setCardError(msg);
+            onError(msg);
         } finally {
             setLoading(false);
         }
@@ -229,16 +267,18 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
             console.log('✅ Conta criada com sucesso, userId:', authResult.user.id);
 
             setShowCardForm(true);
-            // Renderizar brick após um pequeno delay para garantir que o container existe
-            setTimeout(() => {
-                renderCardPaymentBrick();
-            }, 100);
         } catch (err: any) {
             console.error('❌ Erro ao criar conta:', err);
             setAccountError(err.message || 'Erro ao criar conta. Tente novamente.');
         } finally {
             setLoading(false);
         }
+    };
+
+    // Formata número do cartão com espaços a cada 4 dígitos
+    const formatCardNumber = (value: string) => {
+        const digits = value.replace(/\D/g, '').slice(0, 16);
+        return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
     };
 
     return (
@@ -386,14 +426,115 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
                                 </button>
                             </div>
                         ) : (
-                            <div>
-                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+                            <div className="space-y-4">
+                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">
                                     Dados do Cartão
                                 </h3>
+                                <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
+                                    Passo 2 de 2 — Insira os dados do seu cartão de crédito.
+                                </p>
 
-                                <div id="cardPaymentBrick_container"></div>
+                                {cardError && (
+                                    <div className="p-3 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300 text-sm font-semibold rounded-lg border border-red-100 dark:border-red-800 flex items-center gap-2">
+                                        <span>⚠️</span> {cardError}
+                                    </div>
+                                )}
 
-                                <div className="mt-4">
+                                {/* Número do Cartão */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                        Número do Cartão
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={cardNumber}
+                                        onChange={(e) => { setCardNumber(formatCardNumber(e.target.value)); setCardError(''); }}
+                                        className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white font-mono text-lg tracking-wider"
+                                        placeholder="0000 0000 0000 0000"
+                                        maxLength={19}
+                                        disabled={loading}
+                                    />
+                                </div>
+
+                                {/* Nome no Cartão */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                        Nome no Cartão
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={cardholderName}
+                                        onChange={(e) => { setCardholderName(e.target.value.toUpperCase()); setCardError(''); }}
+                                        className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white uppercase"
+                                        placeholder="NOME COMO ESTÁ NO CARTÃO"
+                                        disabled={loading}
+                                    />
+                                </div>
+
+                                {/* Validade e CVV */}
+                                <div className="grid grid-cols-3 gap-3">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                            Mês
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={cardExpMonth}
+                                            onChange={(e) => { setCardExpMonth(e.target.value.replace(/\D/g, '').slice(0, 2)); setCardError(''); }}
+                                            className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white text-center font-mono"
+                                            placeholder="MM"
+                                            maxLength={2}
+                                            disabled={loading}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                            Ano
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={cardExpYear}
+                                            onChange={(e) => { setCardExpYear(e.target.value.replace(/\D/g, '').slice(0, 4)); setCardError(''); }}
+                                            className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white text-center font-mono"
+                                            placeholder="AAAA"
+                                            maxLength={4}
+                                            disabled={loading}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                            CVV
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={cardCvv}
+                                            onChange={(e) => { setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4)); setCardError(''); }}
+                                            className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white text-center font-mono"
+                                            placeholder="123"
+                                            maxLength={4}
+                                            disabled={loading}
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* CPF */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                        CPF do Titular
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={docNumber}
+                                        onChange={(e) => { setDocNumber(e.target.value.replace(/\D/g, '').slice(0, 11)); setCardError(''); }}
+                                        className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:text-white font-mono"
+                                        placeholder="000.000.000-00"
+                                        maxLength={11}
+                                        disabled={loading}
+                                    />
+                                </div>
+
+                                {/* Cupom */}
+                                <div>
                                     <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                                         Cupom de Desconto (opcional)
                                     </label>
@@ -408,14 +549,60 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
                                     <p className="text-xs text-gray-500 mt-1">O desconto será aplicado no primeiro mês.</p>
                                 </div>
 
-                                {loading && (
-                                    <div className="mt-4 flex items-center justify-center">
-                                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
-                                        <span className="ml-3 text-gray-600 dark:text-gray-400">Processando assinatura...</span>
-                                    </div>
-                                )}
+                                {/* Checkboxes de Aceite */}
+                                <div className="space-y-3 mb-4">
+                                    <label className="flex items-start gap-3 cursor-pointer group">
+                                        <div className="flex-shrink-0 mt-0.5">
+                                            <input
+                                                type="checkbox"
+                                                checked={termsAccepted}
+                                                onChange={(e) => setTermsAccepted(e.target.checked)}
+                                                className="w-5 h-5 rounded-md border-2 border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 transition-all cursor-pointer"
+                                            />
+                                        </div>
+                                        <span className="text-sm text-gray-600 dark:text-gray-400 leading-tight">
+                                            Eu li e concordo com os{' '}
+                                            <Link href="/termos-de-uso" target="_blank" className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
+                                                Termos de Uso
+                                            </Link>
+                                        </span>
+                                    </label>
 
-                                <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+                                    <label className="flex items-start gap-3 cursor-pointer group">
+                                        <div className="flex-shrink-0 mt-0.5">
+                                            <input
+                                                type="checkbox"
+                                                checked={privacyAccepted}
+                                                onChange={(e) => setPrivacyAccepted(e.target.checked)}
+                                                className="w-5 h-5 rounded-md border-2 border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 transition-all cursor-pointer"
+                                            />
+                                        </div>
+                                        <span className="text-sm text-gray-600 dark:text-gray-400 leading-tight">
+                                            Eu li e concordo com a{' '}
+                                            <Link href="/politica-de-privacidade" target="_blank" className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline">
+                                                Política de Privacidade
+                                            </Link>
+                                        </span>
+                                    </label>
+                                </div>
+
+                                {/* Botão de Pagamento */}
+                                <button
+                                    onClick={handleCardSubmit}
+                                    disabled={loading || !cardNumber || !cardExpMonth || !cardExpYear || !cardCvv || !cardholderName || !docNumber || !termsAccepted || !privacyAccepted}
+                                    className="w-full mt-4 bg-indigo-600 text-white py-4 rounded-lg font-bold hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                                >
+                                    {loading ? (
+                                        <>
+                                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                            Processando assinatura...
+                                        </>
+                                    ) : (
+                                        `Assinar — R$ ${planPrice.toFixed(2)}/mês`
+                                    )}
+                                </button>
+
+                                <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                                     <p className="text-sm text-blue-800 dark:text-blue-200">
                                         🔒 Pagamento seguro via Mercado Pago
                                     </p>

@@ -23,7 +23,7 @@ export default function DashboardPage() {
   const [devotional, setDevotional] = useState<any>(null);
   const [loadingDevo, setLoadingDevo] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   useEffect(() => {
     const saved = localStorage.getItem('theme') as 'light' | 'dark' | null;

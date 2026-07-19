@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import MercadoPagoService from '../services/mercadopagoService';
+import Link from 'next/link';
 
 interface SubscriptionCheckoutProps {
   userEmail: string;
@@ -7,6 +8,9 @@ interface SubscriptionCheckoutProps {
   onSuccess?: (subscription: any) => void;
   onError?: (error: string) => void;
 }
+
+export const CURRENT_TERMS_VERSION = 'v1.0-20260518';
+export const CURRENT_PRIVACY_VERSION = 'v1.0-20260518';
 
 export const SubscriptionCheckout: React.FC<SubscriptionCheckoutProps> = ({
   userEmail,
@@ -20,6 +24,21 @@ export const SubscriptionCheckout: React.FC<SubscriptionCheckoutProps> = ({
   const [bricksReady, setBricksReady] = useState(false);
   const [mp, setMp] = useState<any>(null);
   const [cardPaymentBrick, setCardPaymentBrick] = useState<any>(null);
+  const [checkoutError, setCheckoutError] = useState<string>('');
+
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  
+  const termsAcceptedRef = useRef(termsAccepted);
+  const privacyAcceptedRef = useRef(privacyAccepted);
+
+  useEffect(() => {
+    termsAcceptedRef.current = termsAccepted;
+  }, [termsAccepted]);
+
+  useEffect(() => {
+    privacyAcceptedRef.current = privacyAccepted;
+  }, [privacyAccepted]);
 
   const PUBLIC_KEY = process.env.NEXT_PUBLIC_MP_PUBLIC_KEY;
 
@@ -113,11 +132,19 @@ export const SubscriptionCheckout: React.FC<SubscriptionCheckoutProps> = ({
             console.log('🧱 Card Payment Brick pronto');
           },
           onSubmit: async (formData: any) => {
+            setCheckoutError('');
+            if (!termsAcceptedRef.current || !privacyAcceptedRef.current) {
+              setCheckoutError('Você precisa aceitar os Termos de Uso e a Política de Privacidade para prosseguir com a assinatura.');
+              // Lançar erro para o Brick parar de carregar e permitir nova tentativa
+              return Promise.reject(new Error('Termos não aceitos'));
+            }
             await handleSubmit(formData);
           },
           onError: (error: any) => {
             console.error('Erro no Brick:', error);
-            onError?.('Erro ao processar cartão');
+            if (error?.message !== 'Termos não aceitos') {
+              onError?.('Erro ao processar cartão');
+            }
           }
         }
       });
@@ -145,7 +172,9 @@ export const SubscriptionCheckout: React.FC<SubscriptionCheckoutProps> = ({
         planId: plans[selectedPlan].id, // Enviar ID real do MP
         cardTokenId: cardTokenId,
         userEmail: userEmail,
-        userId: userId
+        userId: userId,
+        termsAcceptedVersion: termsAcceptedRef.current ? CURRENT_TERMS_VERSION : undefined,
+        privacyAcceptedVersion: privacyAcceptedRef.current ? CURRENT_PRIVACY_VERSION : undefined
       });
 
       if (result.success && result.subscription) {
@@ -216,13 +245,57 @@ export const SubscriptionCheckout: React.FC<SubscriptionCheckoutProps> = ({
 
       {/* Card Payment Brick */}
       <div className="bg -white rounded-lg shadow-md p-6">
-        <h3 className="text-lg font-semibold mb-4">Dados do Cartão</h3>
+        <h3 className="text-lg font-semibold mb-4 text-gray-800 dark:text-gray-100">Dados do Pagamento</h3>
+        
+        {/* Checkboxes de Aceite */}
+        <div className="mb-6 space-y-3">
+          <label className="flex items-start gap-3 cursor-pointer group">
+            <div className="flex-shrink-0 mt-0.5">
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => setTermsAccepted(e.target.checked)}
+                className="w-5 h-5 rounded-md border-2 border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 transition-all cursor-pointer"
+              />
+            </div>
+            <span className="text-sm text-gray-600 dark:text-gray-400 leading-tight">
+              Eu li e concordo com os{' '}
+              <Link href="/termos-de-uso" target="_blank" className="text-blue-600 dark:text-blue-400 font-bold hover:underline">
+                Termos de Uso
+              </Link>
+            </span>
+          </label>
+
+          <label className="flex items-start gap-3 cursor-pointer group">
+            <div className="flex-shrink-0 mt-0.5">
+              <input
+                type="checkbox"
+                checked={privacyAccepted}
+                onChange={(e) => setPrivacyAccepted(e.target.checked)}
+                className="w-5 h-5 rounded-md border-2 border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 transition-all cursor-pointer"
+              />
+            </div>
+            <span className="text-sm text-gray-600 dark:text-gray-400 leading-tight">
+              Eu li e concordo com a{' '}
+              <Link href="/politica-de-privacidade" target="_blank" className="text-blue-600 dark:text-blue-400 font-bold hover:underline">
+                Política de Privacidade
+              </Link>
+            </span>
+          </label>
+        </div>
+
+        {checkoutError && (
+          <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300 text-sm font-bold rounded-xl border border-red-100 dark:border-red-900/30 flex items-center gap-2">
+            <span>⚠️</span> {checkoutError}
+          </div>
+        )}
+
         <div id="cardPaymentBrick"></div>
 
         {loading && (
           <div className="mt-4 flex items-center justify-center">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-            <span className="ml-3">Processando assinatura...</span>
+            <span className="ml-3 text-gray-700 dark:text-gray-300">Processando assinatura...</span>
           </div>
         )}
       </div>

@@ -35,9 +35,11 @@ export const CreateSubscriptionExistingUserSchema = z.object({
   user_id:           z.string().uuid(),
   payer_email:       z.string().email(),
   plan_id:           z.string().min(1),
-  card_token_id:     z.string().min(1),
+  card_token_id:     z.string().optional(),
   couponCode:        z.string().optional(),
   payment_method_id: z.string().optional(),
+  terms_accepted_version: z.string().optional(),
+  privacy_accepted_version: z.string().optional(),
 });
 
 export const WebhookSchema = z.object({
