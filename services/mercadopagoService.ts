@@ -133,12 +133,16 @@ class MercadoPagoService {
     userId,
     userEmail,
     planId,
-    cardTokenId
+    cardTokenId,
+    termsAcceptedVersion,
+    privacyAcceptedVersion
   }: {
     userId: string;
     userEmail: string;
     planId: string;
     cardTokenId: string;
+    termsAcceptedVersion?: string;
+    privacyAcceptedVersion?: string;
   }): Promise<{ success: boolean; subscription?: any; error?: string }> {
     try {
       if (!planId) {
@@ -154,7 +158,9 @@ class MercadoPagoService {
           user_id: userId,
           payer_email: userEmail,
           plan_id: planId,
-          card_token_id: cardTokenId
+          card_token_id: cardTokenId,
+          terms_accepted_version: termsAcceptedVersion,
+          privacy_accepted_version: privacyAcceptedVersion
         })
       });
 

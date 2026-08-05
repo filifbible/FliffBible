@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       full_name: fullName || null,
       is_premium: isPremium || false,
       subscription_status: isPremium ? 'authorized' : null,
-      theme: 'light',
+      theme: 'dark',
       is_admin: isAdmin || false,
     });
 

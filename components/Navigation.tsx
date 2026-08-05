@@ -32,7 +32,7 @@ const Navigation: React.FC<NavigationProps> = ({
   profileId,
   unlockedItems = [],
   isAdmin,
-  theme = 'light',
+  theme = 'dark',
   onToggleTheme,
   onLogout,
   children,

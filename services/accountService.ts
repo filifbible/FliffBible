@@ -23,7 +23,7 @@ export const AccountService = {
         email: email.toLowerCase().trim(),
         full_name: fullName || null,
         is_premium: false,
-        theme: 'light',
+        theme: 'dark',
       })
       .select()
       .single();
