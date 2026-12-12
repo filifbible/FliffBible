@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { preApprovalPlan, preApproval, PLAN_EXTERNAL_REFS, PLAN_METADATA } from '@/lib/mercadopago';
+import { preApprovalPlan, preApproval, PLAN_EXTERNAL_REFS, PLAN_DIRECT_EXTERNAL_REFS, PLAN_METADATA } from '@/lib/mercadopago';
 import { supabaseAdmin } from '@/lib/supabase';
 import {
   validate,
@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
     // Regra de negócio: não permite assinatura duplicada
     const { data: existing2 } = await supabaseAdmin
       .from('accounts')
-      .select('is_premium, subscription_status')
+      .select('is_premium, subscription_status, trial_end_date')
       .eq('id', user_id)
       .single();
 
@@ -128,9 +128,11 @@ export async function POST(req: NextRequest) {
     }
 
     const extRef = (mpPlan as any).external_reference;
-    const planKey = Object.keys(PLAN_EXTERNAL_REFS).find(
+    const planKey = (Object.keys(PLAN_EXTERNAL_REFS).find(
       k => PLAN_EXTERNAL_REFS[k as keyof typeof PLAN_EXTERNAL_REFS] === extRef
-    ) as keyof typeof PLAN_EXTERNAL_REFS | undefined;
+    ) || Object.keys(PLAN_DIRECT_EXTERNAL_REFS).find(
+      k => PLAN_DIRECT_EXTERNAL_REFS[k as keyof typeof PLAN_DIRECT_EXTERNAL_REFS] === extRef
+    )) as keyof typeof PLAN_EXTERNAL_REFS | undefined;
 
     let planPrice = 0;
     if (planKey) {
@@ -172,9 +174,10 @@ export async function POST(req: NextRequest) {
       validCouponId = couponEntity.id;
     }
 
-    // Trial = 2 dias
-    const trialEndDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
-    let trialEnd = trialEndDate.toISOString();
+    // Verifica se o usuário já teve trial alguma vez (se sim, cobrança imediata sem novo trial)
+    const hasAlreadyUsedTrial = !!existing2?.trial_end_date;
+    const trialEndDate = hasAlreadyUsedTrial ? null : new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    let trialEnd = trialEndDate ? trialEndDate.toISOString() : null;
     let couponPendingFullPrice: number | null = null;
 
     const mpAccessToken = process.env.MP_ACCESS_TOKEN!;
@@ -197,12 +200,21 @@ export async function POST(req: NextRequest) {
           const discountedAmount = couponForCalc.applyDiscount(planPrice);
           subscriptionBody.auto_recurring = {
             frequency:          1,
-            frequency_type:     planKey === 'anual' ? 'years' : 'months',
+            frequency_type:     'months',
             transaction_amount: discountedAmount,
             currency_id:        'BRL',
-            start_date:         trialEnd,
+            ...(trialEnd ? { start_date: trialEnd } : {}),
           };
           couponPendingFullPrice = planPrice;
+        } else if (hasAlreadyUsedTrial && planKey) {
+          // Usuário já usou trial: usar plano de cobrança imediata no MP
+          const directRef = PLAN_DIRECT_EXTERNAL_REFS[planKey];
+          const directMpPlan = existing.results?.find((p: any) => p.external_reference === directRef && p.status === 'active');
+          if (directMpPlan?.id) {
+            subscriptionBody.preapproval_plan_id = directMpPlan.id;
+          } else {
+            subscriptionBody.preapproval_plan_id = plan_id;
+          }
         } else {
           subscriptionBody.preapproval_plan_id = plan_id;
         }
@@ -235,35 +247,28 @@ export async function POST(req: NextRequest) {
             }
           }
 
-          // Prepara os dados de aceite
-          const consentData = {
-            ...(terms_accepted_version ? { terms_accepted_version, terms_accepted_at: new Date().toISOString() } : {}),
-            ...(privacy_accepted_version ? { privacy_accepted_version, privacy_accepted_at: new Date().toISOString() } : {})
-          };
-
           // Atualiza Supabase
           const { error: upErr } = await supabaseAdmin
             .from('accounts')
             .update({
               is_premium:                  true,
               subscription_id:             response.id,
-              trial_end_date:              trialEnd,
+              trial_end_date:              hasAlreadyUsedTrial ? existing2?.trial_end_date : trialEnd,
               subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
               coupon_pending_full_price:   couponPendingFullPrice,
-              ...consentData
             })
             .eq('id', user_id);
 
           if (upErr) {
+            console.error('❌ Erro ao atualizar account no Supabase:', upErr);
             await supabaseAdmin.from('accounts').insert({
               id:                          user_id,
               email:                       payer_email,
               is_premium:                  true,
               subscription_id:             response.id,
-              trial_end_date:              trialEnd,
+              trial_end_date:              hasAlreadyUsedTrial ? existing2?.trial_end_date : trialEnd,
               subscription_status:         response.status ?? SubscriptionStatus.AUTHORIZED,
               coupon_pending_full_price:   couponPendingFullPrice,
-              ...consentData
             });
           }
 
@@ -274,10 +279,31 @@ export async function POST(req: NextRequest) {
         }
 
         // Se o card_token_id falhou no MP, nós NÃO vamos para o fallback de redirect,
-        // vamos retornar o erro exato para o frontend mostrar no próprio checkout transparente.
+        // vamos retornar o erro exato e amigável para o frontend mostrar no próprio checkout.
         console.error('❌ Falha ao processar assinatura com card_token_id:', response);
+
+        let userFriendlyMessage = response.message || 'Falha no processamento do pagamento';
+        const rawMsg = (response.message || '') + (response.cause ? JSON.stringify(response.cause) : '');
+
+        if (rawMsg.includes('CC_VAL_433') || rawMsg.includes('insufficient_amount') || rawMsg.includes('insufficient_funds')) {
+          userFriendlyMessage = 'Cartão recusado: saldo ou limite insuficiente. Por favor, tente com outro cartão.';
+        } else if (rawMsg.includes('cc_rejected_high_risk')) {
+          userFriendlyMessage = 'Pagamento recusado por segurança pelo banco ou emissor. Tente com outro cartão.';
+        } else if (rawMsg.includes('cc_rejected_bad_filled_security_code')) {
+          userFriendlyMessage = 'Código de segurança (CVV) inválido.';
+        } else if (rawMsg.includes('cc_rejected_bad_filled_date')) {
+          userFriendlyMessage = 'Data de validade do cartão incorreta.';
+        } else if (rawMsg.includes('cc_rejected_bad_filled_other')) {
+          userFriendlyMessage = 'Dados do cartão incorretos. Verifique os dados digitados.';
+        }
+
         return NextResponse.json(
-          { error: 'Falha no processamento do pagamento', details: response.message || JSON.stringify(response) },
+          { 
+            error: userFriendlyMessage, 
+            details: userFriendlyMessage,
+            code: response.code || 'rejected',
+            raw: response.message
+          },
           { status: 400 }
         );
       } catch (err: any) {
@@ -312,30 +338,23 @@ export async function POST(req: NextRequest) {
       const checkoutUrl = `${planDetails.init_point}&payer_email=${encodeURIComponent(payer_email)}&external_reference=${user_id}`;
       console.log('✅ Checkout URL gerado:', checkoutUrl);
 
-      // Prepara os dados de aceite
-      const consentDataFallback = {
-        ...(terms_accepted_version ? { terms_accepted_version, terms_accepted_at: new Date().toISOString() } : {}),
-        ...(privacy_accepted_version ? { privacy_accepted_version, privacy_accepted_at: new Date().toISOString() } : {})
-      };
-
       // Salva subscription status pendente no Supabase
       const { error: upErr } = await supabaseAdmin
         .from('accounts')
         .update({
           subscription_status: 'pending',
           trial_end_date:      trialEnd,
-          ...consentDataFallback
         })
         .eq('id', user_id);
 
       if (upErr) {
+        console.error('❌ Erro no fallback account update:', upErr);
         await supabaseAdmin.from('accounts').insert({
           id:                          user_id,
           email:                       payer_email,
           is_premium:                  false,
           subscription_status:         'pending',
           trial_end_date:              trialEnd,
-          ...consentDataFallback
         });
       }
 

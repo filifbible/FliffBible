@@ -37,12 +37,6 @@ export const PROFILE_CONFIGS = {
     color: 'bg-emerald-400',
     description: 'Devocionais práticos e desafios diários!'
   },
-  [ProfileType.YOUTH]: {
-    label: 'Jovens',
-    icon: '🧑',
-    color: 'bg-emerald-400',
-    description: 'Devocionais práticos e desafios diários!'
-  },
   [ProfileType.ADULTS]: {
     label: 'Adultos',
     icon: '👵',
@@ -98,7 +92,6 @@ export const VIDEO_LIBRARY: Record<string, VideoItem[]> = {
     { id: 'v3', title: 'Davi e o Gigante Golias', duration: '06:10', youtubeId: 'X0vLpS0_Xks' },
   ],
   [ProfileType.TEENS]: [],
-  [ProfileType.YOUTH]: [],
   [ProfileType.ADULTS]: [
     { id: 'v7', title: 'A Vida de Paulo', duration: '15:45', youtubeId: 'T8XG_Y8hU6g' },
   ]

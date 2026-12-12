@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 interface CardFormProps {
-  planId: 'familia' | 'anual';
+  planId: 'essencial' | 'duo' | 'familia';
   planName: string;
   planPrice: number;
   onSubmit: (cardData: any) => void;

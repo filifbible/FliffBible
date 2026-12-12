@@ -103,6 +103,7 @@ export default function DashboardPage() {
     <Navigation
       profileType={profile.type}
       profileId={profile.id}
+      accountId={profile.account_id}
       unlockedItems={profile.unlockedItems}
       isAdmin={profile.is_admin}
       theme={theme}

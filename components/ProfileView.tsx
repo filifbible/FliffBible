@@ -17,8 +17,34 @@ const ProfileView: React.FC<ProfileViewProps> = ({ profile, onUpdateProfile, onS
   const [bio, setBio] = useState(profile.bio || '');
   const [avatar, setAvatar] = useState(profile.avatar || '');
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  
+  const [isCanceling, setIsCanceling] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelStatus, setCancelStatus] = useState<'success' | 'error' | null>(null);
 
   const currentLevel = [...REWARD_LEVELS].reverse().find(l => profile.points >= l.points) || REWARD_LEVELS[0];
+
+  const handleCancelSubscription = async () => {
+    setIsCanceling(true);
+    setCancelStatus(null);
+    try {
+      const res = await fetch('/api/subscription/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: profile.account_id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setCancelStatus('success');
+      } else {
+        setCancelStatus('error');
+      }
+    } catch (err) {
+      setCancelStatus('error');
+    }
+    setIsCanceling(false);
+    setShowCancelModal(false);
+  };
 
   const handleSave = () => {
     onUpdateProfile(profile.id, name, avatar, bio);
@@ -160,7 +186,75 @@ const ProfileView: React.FC<ProfileViewProps> = ({ profile, onUpdateProfile, onS
         </div>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-4 relative z-10">
+      {/* Subscription Management Section */}
+      {profile.account?.is_premium && (
+        <div className="bg-white/70 dark:bg-gray-900/60 backdrop-blur-xl rounded-[3rem] shadow-xl border border-white/50 dark:border-gray-800/50 p-8 relative z-10 transition-colors duration-300">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+            <div>
+              <h3 className="text-2xl font-black font-outfit text-gray-800 dark:text-white mb-2">Minha Assinatura</h3>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-bold text-gray-500 dark:text-gray-400">Status atual:</span>
+                <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
+                  profile.account.subscription_status === 'cancelled' 
+                    ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
+                    : 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'
+                }`}>
+                  {profile.account.subscription_status === 'cancelled' ? 'Cancelada' : 'Ativa'}
+                </span>
+              </div>
+              {profile.account.subscription_status === 'cancelled' && (
+                <p className="text-sm text-gray-500 mt-2 font-medium">Sua assinatura foi cancelada, mas você ainda tem acesso Premium até o final do ciclo atual.</p>
+              )}
+              {cancelStatus === 'success' && (
+                <p className="text-sm text-emerald-600 mt-2 font-bold animate-pulse">Assinatura cancelada com sucesso! Atualize a página para ver o novo status.</p>
+              )}
+              {cancelStatus === 'error' && (
+                <p className="text-sm text-red-600 mt-2 font-bold">Erro ao cancelar assinatura. Tente novamente mais tarde.</p>
+              )}
+            </div>
+
+            {profile.account.subscription_status !== 'cancelled' && (
+              <button 
+                onClick={() => setShowCancelModal(true)}
+                className="w-full md:w-auto px-6 py-3 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 font-bold rounded-2xl hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors border border-red-200 dark:border-red-900/50"
+              >
+                Cancelar Assinatura
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Cancel Modal */}
+      {showCancelModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white dark:bg-gray-900 p-8 rounded-[2.5rem] shadow-2xl max-w-md w-full animate-in zoom-in-95">
+            <div className="text-5xl text-center mb-4">😢</div>
+            <h3 className="text-2xl font-black text-center text-gray-800 dark:text-white mb-2">Tem certeza?</h3>
+            <p className="text-gray-500 dark:text-gray-400 text-center mb-8 font-medium">
+              Você perderá o acesso aos recursos premium ao final do seu ciclo de faturamento atual. Deseja mesmo cancelar?
+            </p>
+            <div className="flex gap-4">
+              <button 
+                onClick={() => setShowCancelModal(false)}
+                className="flex-1 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 font-bold py-4 rounded-2xl hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                disabled={isCanceling}
+              >
+                Voltar
+              </button>
+              <button 
+                onClick={handleCancelSubscription}
+                disabled={isCanceling}
+                className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold py-4 rounded-2xl transition-colors disabled:opacity-50 flex justify-center items-center gap-2"
+              >
+                {isCanceling ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Sim, Cancelar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-4 relative z-10 mt-8">
         <button
           onClick={onSwitchProfile}
           className="w-full bg-white/80 dark:bg-gray-800/80 backdrop-blur-md text-indigo-600 dark:text-indigo-400 font-black py-6 rounded-[2.5rem] border-2 border-indigo-100 dark:border-indigo-900/30 shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all flex items-center justify-center gap-3 group"
