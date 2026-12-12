@@ -28,7 +28,7 @@ export const CreateSubscriptionNewUserSchema = z.object({
   userName:     z.string().min(1),
   userEmail:    z.string().email(),
   userPassword: z.string().min(6),
-  planId:       z.enum(['familia', 'anual']),
+  planId:       z.enum(['essencial', 'duo', 'familia']),
 });
 
 export const CreateSubscriptionExistingUserSchema = z.object({

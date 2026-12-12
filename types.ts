@@ -2,7 +2,6 @@
 export enum ProfileType {
   KIDS = 'KIDS',
   TEENS = 'TEENS',
-  YOUTH = 'YOUTH',
   ADULTS = 'ADULTS'
 }
 

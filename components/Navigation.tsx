@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { ProfileType } from '../types';
 import EditProfileModal from './EditProfileModal';
+import SubscriptionManageModal from './SubscriptionManageModal';
 
 // Mapa de rotas para destacar o item ativo
 const ROUTE_MAP: Record<string, string> = {
@@ -19,6 +20,7 @@ const ROUTE_MAP: Record<string, string> = {
 interface NavigationProps {
   profileType: ProfileType;
   profileId?: string;
+  accountId?: string;
   unlockedItems?: string[];
   isAdmin?: boolean;
   theme?: 'light' | 'dark';
@@ -30,6 +32,7 @@ interface NavigationProps {
 const Navigation: React.FC<NavigationProps> = ({
   profileType,
   profileId,
+  accountId,
   unlockedItems = [],
   isAdmin,
   theme = 'dark',
@@ -41,6 +44,7 @@ const Navigation: React.FC<NavigationProps> = ({
   const pathname = usePathname();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
 
   const currentScreen = ROUTE_MAP[pathname] ?? 'HOME';
   const isAdult = profileType === ProfileType.ADULTS;
@@ -70,7 +74,15 @@ const Navigation: React.FC<NavigationProps> = ({
           <div className="w-10 h-10 bg-indigo-500/10 dark:bg-indigo-500/20 rounded-xl flex items-center justify-center text-2xl">📖</div>
           <h1 className="text-xl font-black font-outfit text-indigo-900 dark:text-indigo-100 tracking-tight">FiliF Bible+</h1>
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-2.5 sm:space-x-3">
+          <button
+            onClick={() => setShowSubscriptionModal(true)}
+            className="px-3.5 py-2 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1.5 text-xs font-black uppercase tracking-wider hover:scale-105 transition-transform active:scale-95"
+            title="Gerenciar Minha Assinatura"
+          >
+            <span>💳</span>
+            <span className="hidden sm:inline">Assinatura</span>
+          </button>
           {onToggleTheme && (
             <button onClick={onToggleTheme} className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-800/50 flex items-center justify-center text-lg hover:scale-110 transition-transform active:scale-95">
               {theme === 'light' ? '🌙' : '☀️'}
@@ -131,14 +143,18 @@ const Navigation: React.FC<NavigationProps> = ({
 
             <div className="mt-12 pt-8 border-t border-gray-100 dark:border-gray-700 flex flex-col md:flex-row gap-4 justify-center">
               {profileId && (
-                <button onClick={() => { setShowEditModal(true); setIsMenuOpen(false); }} className="flex items-center justify-center space-x-3 px-10 py-5 rounded-[2rem] bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 font-black hover:scale-105 transition-transform">
+                <button onClick={() => { setShowEditModal(true); setIsMenuOpen(false); }} className="flex items-center justify-center space-x-3 px-8 py-5 rounded-[2rem] bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 font-black hover:scale-105 transition-transform flex-1 md:flex-none">
                   <span className="text-xl">👤</span>
-                  <span className="uppercase tracking-widest text-sm">Meu Perfil</span>
+                  <span className="uppercase tracking-widest text-xs md:text-sm">Meu Perfil</span>
                 </button>
               )}
-              <button onClick={() => { onLogout(); setIsMenuOpen(false); }} className="flex items-center justify-center space-x-3 px-10 py-5 rounded-[2rem] bg-red-50 dark:bg-red-900/10 text-red-600 dark:text-red-400 font-black hover:scale-105 transition-transform">
+              <button onClick={() => { setShowSubscriptionModal(true); setIsMenuOpen(false); }} className="flex items-center justify-center space-x-3 px-8 py-5 rounded-[2rem] bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 font-black hover:scale-105 transition-transform flex-1 md:flex-none">
+                <span className="text-xl">💳</span>
+                <span className="uppercase tracking-widest text-xs md:text-sm">Minha Assinatura</span>
+              </button>
+              <button onClick={() => { onLogout(); setIsMenuOpen(false); }} className="flex items-center justify-center space-x-3 px-8 py-5 rounded-[2rem] bg-red-50 dark:bg-red-900/10 text-red-600 dark:text-red-400 font-black hover:scale-105 transition-transform flex-1 md:flex-none">
                 <span className="text-xl">🚪</span>
-                <span className="uppercase tracking-widest text-sm">Sair</span>
+                <span className="uppercase tracking-widest text-xs md:text-sm">Sair</span>
               </button>
             </div>
           </div>
@@ -154,6 +170,14 @@ const Navigation: React.FC<NavigationProps> = ({
             // Pode dar um reload para refletir a alteração de imediato ou usar state management global
             window.location.reload();
           }}
+        />
+      )}
+
+      {/* MODAL DE GERENCIAMENTO DE ASSINATURA */}
+      {showSubscriptionModal && (
+        <SubscriptionManageModal
+          accountId={accountId}
+          onClose={() => setShowSubscriptionModal(false)}
         />
       )}
     </>

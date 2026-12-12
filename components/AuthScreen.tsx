@@ -1,5 +1,6 @@
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Database } from '../services/database';
 import { AuthService } from '../services/authService';
 import { CommandBus } from '../commands/command-bus';
@@ -12,6 +13,7 @@ interface AuthScreenProps {
 }
 
 const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthComplete }) => {
+  const router = useRouter();
   const [view, setView] = useState<'LOGIN' | 'REGISTER' | 'FORGOT_PASSWORD'>('LOGIN');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -212,21 +214,25 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthComplete }) => {
           )}
 
           <div className="pt-4 border-t border-gray-100 dark:border-gray-800">
-            <button
-              onClick={() => {
-                setView(isForgotPassword ? 'LOGIN' : isRegistering ? 'LOGIN' : 'REGISTER');
-                setError('');
-                setResetEmailSent(false);
-              }}
-              className="text-gray-600 dark:text-gray-300 font-bold hover:text-indigo-600 dark:hover:text-white transition-colors"
-            >
-              {isForgotPassword
-                ? '← Voltar para login'
-                : isRegistering
-                  ? 'Já tem conta? Entre aqui'
-                  : 'Não tem conta? Registre-se'
-              }
-            </button>
+            {isForgotPassword ? (
+              <button
+                onClick={() => {
+                  setView('LOGIN');
+                  setError('');
+                  setResetEmailSent(false);
+                }}
+                className="text-gray-600 dark:text-gray-300 font-bold hover:text-indigo-600 dark:hover:text-white transition-colors"
+              >
+                ← Voltar para login
+              </button>
+            ) : (
+              <button
+                onClick={() => router.push('/#plans')}
+                className="text-gray-600 dark:text-gray-300 font-bold hover:text-indigo-600 dark:hover:text-white transition-colors"
+              >
+                Não tem conta? Registre-se
+              </button>
+            )}
           </div>
         </div>
       </div>

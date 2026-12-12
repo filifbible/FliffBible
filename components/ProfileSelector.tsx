@@ -3,9 +3,13 @@
 import React, { useState } from 'react';
 import { ProfileType, ProfileData } from '../types';
 import { PROFILE_CONFIGS, AVATAR_OPTIONS, SHOP_AVATARS } from '../constants';
+import SubscriptionManageModal from './SubscriptionManageModal';
 
 interface ProfileSelectorProps {
   profiles: ProfileData[];
+  maxProfiles?: number;
+  planName?: string;
+  accountId?: string;
   onSelect: (profileId: string) => void;
   onCreate: (name: string, type: ProfileType, avatar: string) => void;
   onUpdate: (id: string, name: string, avatar: string) => void;
@@ -13,15 +17,26 @@ interface ProfileSelectorProps {
   unlockedItems?: string[];
 }
 
-const ProfileSelector: React.FC<ProfileSelectorProps> = ({ profiles, onSelect, onCreate, onUpdate, onLogout, unlockedItems = [] }) => {
+const ProfileSelector: React.FC<ProfileSelectorProps> = ({
+  profiles,
+  maxProfiles = 4,
+  planName = '',
+  accountId,
+  onSelect,
+  onCreate,
+  onUpdate,
+  onLogout,
+  unlockedItems = [],
+}) => {
   const [editingProfile, setEditingProfile] = useState<ProfileData | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState<ProfileType>(ProfileType.ADULTS);
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]);
   const [error, setError] = useState('');
 
-  const isLimitReached = profiles.length >= 4;
+  const isLimitReached = profiles.length >= maxProfiles;
 
   // Calcula avatares disponíveis baseados no perfil sendo editado
   const getAvailableAvatars = () => {
@@ -130,7 +145,7 @@ const ProfileSelector: React.FC<ProfileSelectorProps> = ({ profiles, onSelect, o
                 className="w-full bg-white dark:bg-gray-800 border-2 border-transparent rounded-2xl p-5 text-gray-800 dark:text-white outline-none text-lg focus:ring-4 focus:ring-indigo-100"
               />
               {!editingProfile && (
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-3 gap-4">
                   {(Object.entries(PROFILE_CONFIGS) as [ProfileType, any][]).map(([type, config]) => (
                     <button key={type} type="button" onClick={() => setNewType(type)} className={`p-4 rounded-2xl border-2 transition-all flex flex-col items-center ${newType === type ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30' : 'border-transparent bg-white dark:bg-gray-800 opacity-60'}`}>
                       <span className="text-3xl">{config.icon}</span>
@@ -159,6 +174,16 @@ const ProfileSelector: React.FC<ProfileSelectorProps> = ({ profiles, onSelect, o
       <div className="absolute bottom-0 left-0 translate-y-1/2 -translate-x-1/4 bg-blob-pink"></div>
 
       <div className="relative z-10 w-full max-w-5xl flex flex-col items-center">
+        {planName && (
+          <button
+            onClick={() => setShowSubscriptionModal(true)}
+            className="mb-6 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-black uppercase tracking-wider hover:scale-105 transition-transform shadow-sm"
+          >
+            <span>💳 Plano Atual: {planName}</span>
+            <span className="underline ml-1">Gerenciar</span>
+          </button>
+        )}
+
         <h1 className="text-4xl md:text-6xl font-black mb-16 text-indigo-900 dark:text-white text-center tracking-tight drop-shadow-sm">Quem está estudando hoje?</h1>
 
         <div className="flex flex-wrap justify-center gap-8 md:gap-14">
@@ -201,13 +226,30 @@ const ProfileSelector: React.FC<ProfileSelectorProps> = ({ profiles, onSelect, o
           )}
         </div>
 
-        <button
-          onClick={onLogout}
-          className="mt-24 text-gray-400 hover:text-red-500 dark:text-gray-500 dark:hover:text-red-400 font-bold text-xs uppercase tracking-widest bg-white/50 dark:bg-gray-900/50 px-8 py-3 rounded-full border border-gray-100 dark:border-gray-800 hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-200 dark:hover:border-red-800/30 transition-all"
-        >
-          Sair da Conta
-        </button>
+        <div className="mt-20 flex flex-wrap items-center justify-center gap-4">
+          <button
+            onClick={() => setShowSubscriptionModal(true)}
+            className="text-indigo-600 dark:text-indigo-400 hover:text-white dark:hover:text-white font-bold text-xs uppercase tracking-widest bg-indigo-50 dark:bg-indigo-900/30 px-8 py-3 rounded-full border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 dark:hover:bg-indigo-600 transition-all flex items-center gap-2 shadow-sm"
+          >
+            <span>💳</span>
+            <span>Minha Assinatura</span>
+          </button>
+
+          <button
+            onClick={onLogout}
+            className="text-gray-400 hover:text-red-500 dark:text-gray-500 dark:hover:text-red-400 font-bold text-xs uppercase tracking-widest bg-white/50 dark:bg-gray-900/50 px-8 py-3 rounded-full border border-gray-100 dark:border-gray-800 hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-200 dark:hover:border-red-800/30 transition-all"
+          >
+            Sair da Conta
+          </button>
+        </div>
       </div>
+
+      {showSubscriptionModal && (
+        <SubscriptionManageModal
+          accountId={accountId}
+          onClose={() => setShowSubscriptionModal(false)}
+        />
+      )}
     </div>
   );
 };

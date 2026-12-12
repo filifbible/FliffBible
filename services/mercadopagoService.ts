@@ -7,19 +7,25 @@ import { SubscriptionPlan, CardData } from '../types';
 
 export type { SubscriptionPlan, CardData };
 
-// Planos locais com metadados (sem IDs — os IDs vêm do backend)
+// Planos locais com metadados
 export const PLAN_METADATA: Record<string, Omit<SubscriptionPlan, 'id'>> = {
-  familia: {
-    name: 'Família +',
-    price: 29.90,
+  essencial: {
+    name: 'Essencial',
+    price: 12.90,
     interval: 'monthly',
-    description: 'Até 4 perfis, missões ilimitadas, IA generativa'
+    description: '1 Perfil individual com acesso completo'
   },
-  anual: {
-    name: 'Anual',
-    price: 299.00,
-    interval: 'yearly',
-    description: 'Todos os recursos + conteúdos exclusivos'
+  duo: {
+    name: 'Duo',
+    price: 19.90,
+    interval: 'monthly',
+    description: 'Até 2 perfis para casal ou irmãos'
+  },
+  familia: {
+    name: 'Família',
+    price: 27.90,
+    interval: 'monthly',
+    description: 'Até 4 perfis para toda a família'
   }
 };
 
@@ -64,13 +70,17 @@ class MercadoPagoService {
       script.id = 'mercadopago-sdk';
       script.src = 'https://sdk.mercadopago.com/js/v2';
       script.async = true;
-      
+
       script.onload = () => {
-        this.initializeMercadoPago();
-        resolve();
+        try {
+          this.initializeMercadoPago();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
       };
-      script.onerror = () => reject(new Error('Erro ao carregar SDK do Mercado Pago'));
-      
+
+      script.onerror = () => reject(new Error('Falha ao carregar SDK do Mercado Pago'));
       document.body.appendChild(script);
     });
   }
@@ -78,41 +88,38 @@ class MercadoPagoService {
   /**
    * Inicializa instância do Mercado Pago
    */
-  private initializeMercadoPago() {
-    // @ts-ignore
-    if (typeof window.MercadoPago !== 'undefined' && this.publicKey) {
-      // @ts-ignore
-      this.mp = new window.MercadoPago(this.publicKey);
-      console.log('✅ Mercado Pago SDK initialized');
+  private initializeMercadoPago(): void {
+    if (typeof window !== 'undefined' && (window as any).MercadoPago) {
+      this.mp = new (window as any).MercadoPago(this.publicKey, {
+        locale: 'pt-BR'
+      });
+      console.log('✅ Mercado Pago SDK inicializado');
     }
   }
 
   /**
-   * Cria token do cartão
+   * Cria token do cartão usando SDK v2
    */
   async createCardToken(cardData: CardData): Promise<string | null> {
     try {
+      await this.loadSDK();
+      
       if (!this.mp) {
-        await this.loadSDK();
+        throw new Error('SDK do Mercado Pago não inicializado');
       }
 
-      const cardTokenPayload = {
+      console.log('💳 Criando card token...');
+
+      const response = await this.mp.createCardToken({
         cardNumber: cardData.cardNumber.replace(/\s/g, ''),
         cardholderName: cardData.cardholderName,
         cardExpirationMonth: cardData.expirationMonth,
         cardExpirationYear: cardData.expirationYear,
         securityCode: cardData.securityCode,
         identificationType: cardData.identificationType,
-        identificationNumber: cardData.identificationNumber
-      };
+        identificationNumber: cardData.identificationNumber.replace(/[.\-]/g, ''),
+      });
 
-      console.log('🔑 Criando card token...', { cardholderName: cardData.cardholderName });
-
-      const response = await this.mp.createCardToken(cardTokenPayload);
-      
-      console.log('📋 Resposta completa do Mercado Pago:', response);
-
-      // A resposta do SDK retorna o objeto do token diretamente
       if (response && response.id) {
         console.log('✅ Card token criado:', response.id);
         return response.id;
@@ -166,16 +173,16 @@ class MercadoPagoService {
 
       if (!response.ok) {
         const error = await response.json();
-        return { success: false, error: error.details || 'Erro ao criar assinatura' };
+        return { success: false, error: error.details || error.error || 'Erro ao criar assinatura' };
       }
 
       const data = await response.json();
       console.log('✅ Assinatura criada:', data.subscription);
       
       return { success: true, subscription: data.subscription };
-    } catch (error) {
+    } catch (error: any) {
       console.error('❌ Erro ao criar assinatura:', error);
-      return { success: false, error: 'Erro ao processar assinatura' };
+      return { success: false, error: error.message || 'Erro ao processar assinatura' };
     }
   }
 

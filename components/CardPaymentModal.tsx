@@ -6,7 +6,7 @@ export const CURRENT_TERMS_VERSION = 'v1.0-20260518';
 export const CURRENT_PRIVACY_VERSION = 'v1.0-20260518';
 
 interface CardPaymentModalProps {
-    planId: 'familia' | 'anual';
+    planId: 'essencial' | 'duo' | 'familia';
     planName: string;
     planPrice: number;
     onSuccess: (result: any) => void;
@@ -42,6 +42,7 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
     const [createdUserId, setCreatedUserId] = useState<string | null>(null);
     const [planMPId, setPlanMPId] = useState<string | null>(null);
     const createdUserIdRef = useRef<string | null>(null);
+    const lastRegisteredEmail = useRef<string | null>(null);
 
     // Card form fields
     const [cardNumber, setCardNumber] = useState('');
@@ -251,19 +252,29 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
             return;
         }
 
+        const cleanEmail = userEmail.toLowerCase().trim();
+
+        if (createdUserIdRef.current && lastRegisteredEmail.current === cleanEmail) {
+            // Se o usuário apenas voltou e não alterou o email, avançamos para o passo 2
+            // sem tentar criar a conta novamente para evitar erro de "email já em uso".
+            setShowCardForm(true);
+            return;
+        }
+
         setLoading(true);
         setAccountError('');
 
         try {
             // Criar conta no Supabase antes de ir ao pagamento
             const authResult = await AuthService.register(
-                userEmail.toLowerCase().trim(),
+                cleanEmail,
                 userPassword,
                 null,
                 userName
             );
             setCreatedUserId(authResult.user.id);
             createdUserIdRef.current = authResult.user.id; // atualizar ref imediatamente
+            lastRegisteredEmail.current = cleanEmail; // armazena o email criado
             console.log('✅ Conta criada com sucesso, userId:', authResult.user.id);
 
             setShowCardForm(true);
@@ -427,9 +438,18 @@ export const CardPaymentModal: React.FC<CardPaymentModalProps> = ({
                             </div>
                         ) : (
                             <div className="space-y-4">
-                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">
-                                    Dados do Cartão
-                                </h3>
+                                <div className="flex justify-between items-center mb-1">
+                                    <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                                        Dados do Cartão
+                                    </h3>
+                                    <button
+                                        onClick={() => setShowCardForm(false)}
+                                        className="text-sm text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300 font-medium transition-colors"
+                                        disabled={loading}
+                                    >
+                                        ← Voltar para conta
+                                    </button>
+                                </div>
                                 <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
                                     Passo 2 de 2 — Insira os dados do seu cartão de crédito.
                                 </p>
